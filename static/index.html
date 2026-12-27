@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>像他一样接着聊</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 1. 首页 -->
+    <section id="view-home" class="view active">
+      <div class="hero">
+        <div class="logo-badge">聊</div>
+        <h1>把你和朋友的聊天画面放进来<br/>生成一个像他的对话</h1>
+        <p class="subtitle">不用折腾复杂步骤，也不用把几个月的聊天都翻完。先放最近一段就可以开始。</p>
+      </div>
+
+      <div class="action-stack">
+        <button id="btn-choose-video" class="btn-primary">上传聊天录屏</button>
+        <div class="secondary-links">
+          <button id="btn-choose-shots" class="btn-link">改用截图（适合较短的聊天）</button>
+          <button id="btn-choose-text" class="btn-link muted">我已经有文字记录</button>
+        </div>
+      </div>
+
+      <!-- 录屏三步引导 -->
+      <div id="guide-video" class="guide-card hidden">
+        <h2>怎么录聊天画面</h2>
+        <ol class="steps">
+          <li><strong>打开聊天：</strong>在手机微信里打开和这位朋友的聊天窗口。</li>
+          <li><strong>慢慢往前滑：</strong>从最近的消息开始，一边慢慢往上滑，一边录屏。</li>
+          <li><strong>回到这里上传：</strong>选好刚录的视频传上来就行，对方大概有 30 条话就能先聊。</li>
+        </ol>
+        <label class="upload-box">
+          <input id="input-video" type="file" accept="video/*" />
+          <span>从手机相册选聊天录屏</span>
+        </label>
+      </div>
+
+      <!-- 截图备选引导 -->
+      <div id="guide-shots" class="guide-card hidden">
+        <h2>选几张聊天截图</h2>
+        <p class="tip">相邻两张截图之间留一两句重复，方便接起来。一次可以多选。</p>
+        <label class="upload-box">
+          <input id="input-shots" type="file" accept="image/*" multiple />
+          <span>从手机相册多选聊天截图</span>
+        </label>
+      </div>
+
+      <!-- 文字次要入口 -->
+      <div id="guide-text" class="guide-card hidden">
+        <h2>放入已有的文字记录</h2>
+        <p class="tip">可以直接粘贴，或者选一个 txt 文件上传。</p>
+        <textarea id="input-pasted-text" rows="5" placeholder="例如：&#10;[6月25日 17:56]&#10;我: 在干嘛&#10;小明: 刚下班"></textarea>
+        <div class="row-actions">
+          <label class="btn-outline">
+            <input id="input-text-file" type="file" accept=".txt,text/plain" hidden />
+            选择文字文件
+          </label>
+          <button id="btn-upload-text" class="btn-primary small">下一步</button>
+        </div>
+      </div>
+
+      <div id="home-error" class="alert-box hidden"></div>
+    </section>
+
+    <!-- 2. 确认好友与左右方向 -->
+    <section id="view-confirm" class="view">
+      <header class="top-bar">
+        <button id="btn-back-home" class="icon-btn">返回</button>
+        <span>确认聊天双方</span>
+        <span></span>
+      </header>
+
+      <div id="confirm-warnings" class="warn-stack"></div>
+
+      <div class="card">
+        <label class="field-label" for="input-friend-name">这些聊天是和谁的？</label>
+        <input id="input-friend-name" type="text" placeholder="填一个你平时叫他的称呼或备注名" />
+      </div>
+
+      <div class="card">
+        <div class="field-label">右边这些气泡，是你说的吗？</div>
+        <div id="bubble-preview" class="bubble-preview"></div>
+        <div class="side-choices">
+          <button class="choice-btn selected" data-side="me">是我</button>
+          <button class="choice-btn" data-side="friend">是对方</button>
+          <button class="choice-btn" data-side="uncertain">我不确定</button>
+        </div>
+      </div>
+
+      <div id="uncertain-card" class="card hidden">
+        <div class="field-label">这几句不太确定，帮我点一下是谁说的</div>
+        <div id="uncertain-list" class="uncertain-list"></div>
+      </div>
+
+      <div class="card consent-card">
+        <p class="consent-desc">这些聊天里有对方说过的话。生成的对话只给你自己用。</p>
+        <label class="checkbox-row">
+          <input id="input-consent" type="checkbox" />
+          <span>我知道，只给我自己用</span>
+        </label>
+      </div>
+
+      <div id="confirm-error" class="alert-box hidden"></div>
+
+      <button id="btn-generate" class="btn-primary">生成好友</button>
+    </section>
+
+    <!-- 3. 生成进度 -->
+    <section id="view-progress" class="view">
+      <div class="progress-wrap">
+        <div class="spinner"></div>
+        <h2 id="progress-title">正在看你上传的聊天</h2>
+        <ul class="progress-steps">
+          <li id="pstep-1" class="active">1. 正在看你上传的聊天</li>
+          <li id="pstep-2">2. 正在分清哪些是你说的，哪些是对方说的</li>
+          <li id="pstep-3">3. 正在了解对方平时怎么回你</li>
+          <li id="pstep-4">4. 正在准备对话</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- 4. 聊天界面 -->
+    <section id="view-chat" class="view chat-view">
+      <header class="top-bar chat-header">
+        <div>
+          <div id="chat-friend-name" class="chat-title">好友</div>
+          <div id="chat-mode-badge" class="mode-badge hidden">陪伴偏好（非本人风格）</div>
+        </div>
+        <div class="header-actions">
+          <button id="btn-open-bubbles" class="text-btn">改说话人</button>
+          <button id="btn-open-feedback-tip" class="text-btn">哪里不像，告诉我</button>
+          <button id="btn-delete-bot" class="text-btn danger">删除</button>
+        </div>
+      </header>
+
+      <div id="chat-notices" class="notice-strip hidden"></div>
+
+      <div id="chat-messages" class="chat-messages"></div>
+
+      <div id="companion-banner" class="companion-banner hidden">
+        <span id="companion-banner-text"></span>
+        <button id="btn-toggle-companion" class="btn-outline small">切换陪伴偏好</button>
+      </div>
+
+      <form id="chat-form" class="chat-input-bar">
+        <input id="chat-input" type="text" placeholder="发一句试试…" autocomplete="off" />
+        <button type="submit" class="btn-send">发送</button>
+      </form>
+    </section>
+
+    <!-- 反馈弹窗 -->
+    <div id="modal-feedback" class="modal hidden">
+      <div class="modal-sheet">
+        <div class="modal-head">
+          <strong>这句话像他吗？</strong>
+          <button id="btn-close-feedback" class="icon-btn">关闭</button>
+        </div>
+        <div id="fb-quote" class="fb-quote"></div>
+        <div class="verdict-row">
+          <button class="choice-btn" data-verdict="like">像</button>
+          <button class="choice-btn" data-verdict="dislike">不像</button>
+          <button class="choice-btn" data-verdict="wont_say">他不会这么说</button>
+        </div>
+        <div id="fb-reasons-wrap" class="hidden">
+          <div class="field-label">哪里不像？（可多选）</div>
+          <div class="tag-grid">
+            <label class="tag-chip"><input type="checkbox" value="太长了" />太长了</label>
+            <label class="tag-chip"><input type="checkbox" value="太客气了" />太客气了</label>
+            <label class="tag-chip"><input type="checkbox" value="他不会这样安慰我" />他不会这样安慰我</label>
+            <label class="tag-chip"><input type="checkbox" value="这不像他的口头禅" />这不像他的口头禅</label>
+            <label class="tag-chip"><input type="checkbox" value="他没经历过这件事" />他没经历过这件事</label>
+          </div>
+          <label class="field-label" for="fb-expected">他一般会说……（选填）</label>
+          <input id="fb-expected" type="text" placeholder="写一句他平时会回的话" />
+        </div>
+        <div id="fb-comparisons" class="comparisons hidden"></div>
+        <button id="btn-submit-feedback" class="btn-primary small">提交</button>
+      </div>
+    </div>
+
+    <!-- 生成后修改任意气泡说话人弹窗 -->
+    <div id="modal-bubbles" class="modal hidden">
+      <div class="modal-sheet tall">
+        <div class="modal-head">
+          <strong>修正聊天记录里的说话人</strong>
+          <button id="btn-close-bubbles" class="icon-btn">完成</button>
+        </div>
+        <p class="tip">点任意一句，可以改成「是我说的」「是对方说的」或删掉。</p>
+        <div id="all-bubbles-list" class="bubbles-editor-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

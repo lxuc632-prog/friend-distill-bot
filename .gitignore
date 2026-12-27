@@ -1,0 +1,19 @@
+# 绝不提交密钥与用户私聊数据
+.env
+.env.*
+!.env.example
+data/
+*.db
+*.sqlite3
+
+# Python & OS 缓存
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.DS_Store
+*.log
+
+# 聊天记录文本，保留依赖清单
+*.txt
+!requirements.txt
