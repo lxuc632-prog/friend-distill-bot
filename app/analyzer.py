@@ -557,7 +557,7 @@ def _extract_scene_rules_via_llm(
     api_key = os.getenv("OPENAI_API_KEY")
     if not api_key:
         return None
-    base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+    base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").strip().strip("[]").rstrip("/")
     model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
 
     compact_samples = {
@@ -590,7 +590,7 @@ def _extract_scene_rules_via_llm(
                 "temperature": 0.2,
                 "response_format": {"type": "json_object"},
             },
-            timeout=30.0,
+            timeout=10.0,
         )
         resp.raise_for_status()
         raw = resp.json()["choices"][0]["message"]["content"]

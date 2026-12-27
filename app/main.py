@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from app.analyzer import compile_persona_config
 from app.chat_engine import (
     apply_feedback_and_revise,
+    check_llm_health,
     generate_chat_reply,
     run_blind_evaluation,
 )
@@ -47,6 +48,11 @@ if STATIC_DIR.exists():
 @app.get("/")
 def serve_home() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/api/llm-health")
+def llm_health() -> dict:
+    return check_llm_health()
 
 
 @app.post("/api/sessions/upload")

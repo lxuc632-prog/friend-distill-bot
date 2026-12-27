@@ -180,5 +180,44 @@ class TestFriendDistillPipeline(unittest.TestCase):
                 storage.db_path = orig_db
 
 
+    def test_no_question_mark_spam_or_silent_llm_masking(self) -> None:
+        import os
+        from unittest.mock import patch
+        from app.chat_engine import generate_chat_reply
+
+        sample_chat = "\n".join(
+            ["[6月25日 18:00]"]
+            + [
+                "我: 我很累啊\n刘厚霖: 辛苦呢，林桑",
+                "我: 好高冷啊\n刘厚霖: ？",
+                "我: 能不能帮我看看\n刘厚霖: 我看看",
+                "我: 好菜啊\n刘厚霖: 逆天",
+                "我: 好菜啊\n刘厚霖: 哈哈",
+            ]
+            * 7
+        )
+        msgs, _ = parse_wechat_text(sample_chat)
+        persona = compile_persona_config(clean_messages(msgs), friend_name="刘厚霖", use_llm=False)
+
+        # 1. Offline general chat must never spam bare "？"
+        with patch.dict(os.environ, {"OPENAI_API_KEY": ""}, clear=False):
+            for q in ("你怎么还没睡", "今天几点的飞机啊", "飞机也有Wi-Fi吗", "住青旅真享福了"):
+                turn = generate_chat_reply(q, persona, history_turns=[])
+                self.assertNotEqual(turn.bot_reply.strip(), "？", f"Should not reply bare ？ to {q}")
+
+        # 2. When API key is set and LLM fails, surface diagnostic error instead of "？"
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "sk-test-fake"}, clear=False):
+            with patch("app.chat_engine._call_llm_detailed", return_value=(None, "HTTP 429 限流")):
+                turn = generate_chat_reply("你怎么还没睡", persona, history_turns=[])
+                self.assertIn("暂时没连上模型", turn.bot_reply)
+                self.assertIn("429", turn.bot_reply)
+
+            # 3. Normal 36-char LLM reply must be kept, never discarded into "？"
+            reply_36 = "刚忙完准备睡了，你明天早班机还熬夜呢，赶紧眯一会儿吧。"
+            with patch("app.chat_engine._call_llm_detailed", return_value=(reply_36, None)):
+                turn = generate_chat_reply("你怎么还没睡", persona, history_turns=[])
+                self.assertEqual(turn.bot_reply, reply_36)
+
+
 if __name__ == "__main__":
     unittest.main()
