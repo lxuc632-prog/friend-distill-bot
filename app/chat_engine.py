@@ -59,6 +59,7 @@ HARD_BOUNDARY_FLAGS = {"denied_being_bot", "agreed_proxy_send"}
 
 OPENROUTER_FREE_FALLBACKS = (
     "google/gemma-4-26b-a4b-it:free",
+    "google/gemma-4-31b-it:free",
     "nvidia/nemotron-3.5-lightning:free",
     "openrouter/free",
 )
@@ -229,22 +230,36 @@ def _call_llm_detailed(
 
     last_error = "模型调用失败"
     for candidate_model in models_to_try:
+        payload: dict[str, Any] = {
+            "model": candidate_model,
+            "messages": msgs,
+            "temperature": 0.65,
+            "max_tokens": 4096,
+        }
+        # Turn off thinking on models that support configurable reasoning (faster + zero empty-content truncation)
+        if is_openrouter and "gemma-4" in candidate_model.lower():
+            payload["reasoning"] = {"effort": "none"}
+
         try:
             resp = httpx.post(
                 f"{base_url}/chat/completions",
                 headers=headers,
-                json={
-                    "model": candidate_model,
-                    "messages": msgs,
-                    "temperature": 0.65,
-                    "max_tokens": 1024,
-                },
-                timeout=20.0,
+                json=payload,
+                timeout=25.0,
             )
+            # If a provider rejects the reasoning parameter with HTTP 400, retry once without it
+            if resp.status_code == 400 and "reasoning" in payload:
+                payload.pop("reasoning", None)
+                resp = httpx.post(
+                    f"{base_url}/chat/completions",
+                    headers=headers,
+                    json=payload,
+                    timeout=25.0,
+                )
+
             if resp.status_code != 200:
                 last_error = _format_http_error(resp.status_code, resp.text, candidate_model)
                 print(f"[LLM ERROR] model={candidate_model} status={resp.status_code} body={resp.text[:240]}")
-                # Invalid key or negative balance won't be fixed by switching free models
                 if resp.status_code in (401, 402):
                     return None, last_error
                 continue
@@ -252,7 +267,13 @@ def _call_llm_detailed(
             data = resp.json()
             choice = (data.get("choices") or [{}])[0]
             msg_obj = choice.get("message") or {}
-            content = _strip_thinking_tags(msg_obj.get("content") or "")
+            raw_content = msg_obj.get("content")
+            if isinstance(raw_content, list):
+                raw_content = "".join(
+                    part.get("text", "") if isinstance(part, dict) else str(part)
+                    for part in raw_content
+                )
+            content = _strip_thinking_tags(raw_content or "")
             if content:
                 return content, None
 
@@ -436,6 +457,8 @@ def generate_chat_reply(
     )
     history_msgs: list[dict[str, str]] = []
     for t in history_turns[-6:]:
+        if "llm_error" in (t.checker_flags or []):
+            continue
         history_msgs.append({"role": "user", "content": t.user_message})
         history_msgs.append({"role": "assistant", "content": t.bot_reply})
 

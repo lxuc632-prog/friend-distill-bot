@@ -530,3 +530,13 @@ textarea, input[type="text"] {
 .hidden {
   display: none !important;
 }
+
+.btn-send:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.msg-bubble.typing {
+  color: #777;
+  font-style: italic;
+}

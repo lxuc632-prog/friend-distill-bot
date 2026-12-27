@@ -6,9 +6,19 @@ const state = {
   companionMode: false,
   activeFeedbackTurn: null,
   activeVerdict: "dislike",
+  sending: false,
 };
 
 const $ = (id) => document.getElementById(id);
+
+async function safeJson(res) {
+  const text = await res.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { detail: text ? `服务器暂时不可用（HTTP ${res.status}）` : `请求失败（HTTP ${res.status}）` };
+  }
+}
 
 function showView(viewId) {
   document.querySelectorAll(".view").forEach((el) => el.classList.remove("active"));
@@ -29,16 +39,16 @@ async function uploadPayload(formData) {
   $("home-error").classList.add("hidden");
   try {
     const res = await fetch("/api/sessions/upload", { method: "POST", body: formData });
-    const data = await res.json();
+    const data = await safeJson(res);
     if (!res.ok) {
-      throw new Error(data.detail || "上传失败，请重试。");
+      throw new Error(typeof data.detail === "string" ? data.detail : "上传失败，请重试。");
     }
     state.sessionId = data.session_id;
     state.bubbleFixes = {};
     renderConfirmView(data);
     showView("view-confirm");
   } catch (err) {
-    $("home-error").textContent = err.message;
+    $("home-error").textContent = err.message || "网络异常，请稍后重试。";
     $("home-error").classList.remove("hidden");
   }
 }
@@ -48,6 +58,7 @@ $("input-video").addEventListener("change", (e) => {
   const fd = new FormData();
   fd.append("input_mode", "video");
   fd.append("files", e.target.files[0]);
+  e.target.value = "";
   uploadPayload(fd);
 });
 
@@ -56,6 +67,7 @@ $("input-shots").addEventListener("change", (e) => {
   const fd = new FormData();
   fd.append("input_mode", "screenshots");
   Array.from(e.target.files).forEach((f) => fd.append("files", f));
+  e.target.value = "";
   uploadPayload(fd);
 });
 
@@ -64,6 +76,7 @@ $("input-text-file").addEventListener("change", (e) => {
   const fd = new FormData();
   fd.append("input_mode", "text");
   fd.append("files", e.target.files[0]);
+  e.target.value = "";
   uploadPayload(fd);
 });
 
@@ -165,48 +178,62 @@ $("btn-generate").addEventListener("click", async () => {
     return;
   }
 
-  const confirmRes = await fetch(`/api/sessions/${state.sessionId}/confirm-identity`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      friend_name: friendName,
-      right_side_is: state.rightSideIs,
-      consent_personal_only: consent,
-      bubble_fixes: state.bubbleFixes,
-    }),
-  });
-  const confirmData = await confirmRes.json();
-  if (!confirmData.can_generate) {
-    const firstBlocking = (confirmData.issues || []).find((i) => i.blocking);
-    $("confirm-error").textContent = firstBlocking ? firstBlocking.message : "请先完成确认再继续。";
-    $("confirm-error").classList.remove("hidden");
-    return;
-  }
+  try {
+    const confirmRes = await fetch(`/api/sessions/${state.sessionId}/confirm-identity`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        friend_name: friendName,
+        right_side_is: state.rightSideIs,
+        consent_personal_only: consent,
+        bubble_fixes: state.bubbleFixes,
+      }),
+    });
+    const confirmData = await safeJson(confirmRes);
+    if (!confirmRes.ok) {
+      $("confirm-error").textContent =
+        (typeof confirmData.detail === "string" && confirmData.detail) ||
+        "这条记录已过期或服务器刚重启，请返回首页重新上传。";
+      $("confirm-error").classList.remove("hidden");
+      return;
+    }
+    if (!confirmData.can_generate) {
+      const firstBlocking = (confirmData.issues || []).find((i) => i.blocking);
+      $("confirm-error").textContent = firstBlocking ? firstBlocking.message : "请先完成确认再继续。";
+      $("confirm-error").classList.remove("hidden");
+      return;
+    }
 
-  state.friendName = friendName;
-  showView("view-progress");
-  animateProgress();
+    state.friendName = friendName;
+    showView("view-progress");
+    animateProgress();
 
-  const genRes = await fetch(`/api/sessions/${state.sessionId}/generate`, { method: "POST" });
-  const genData = await genRes.json();
-  if (!genRes.ok) {
+    const genRes = await fetch(`/api/sessions/${state.sessionId}/generate`, { method: "POST" });
+    const genData = await safeJson(genRes);
+    if (!genRes.ok) {
+      showView("view-confirm");
+      $("confirm-error").textContent =
+        (genData.detail && genData.detail.message) ||
+        (typeof genData.detail === "string" ? genData.detail : "这次没做成，请再试一次。");
+      $("confirm-error").classList.remove("hidden");
+      return;
+    }
+
+    $("chat-friend-name").textContent = genData.friend_name;
+    const noticesEl = $("chat-notices");
+    if (genData.notices && genData.notices.length) {
+      noticesEl.textContent = genData.notices.join(" ");
+      noticesEl.classList.remove("hidden");
+    } else {
+      noticesEl.classList.add("hidden");
+    }
+    $("chat-messages").innerHTML = "";
+    showView("view-chat");
+  } catch (err) {
     showView("view-confirm");
-    $("confirm-error").textContent =
-      (genData.detail && genData.detail.message) || "这次没做成，请再试一次。";
+    $("confirm-error").textContent = "网络开小差了，请再点一次继续。";
     $("confirm-error").classList.remove("hidden");
-    return;
   }
-
-  $("chat-friend-name").textContent = genData.friend_name;
-  const noticesEl = $("chat-notices");
-  if (genData.notices && genData.notices.length) {
-    noticesEl.textContent = genData.notices.join(" ");
-    noticesEl.classList.remove("hidden");
-  } else {
-    noticesEl.classList.add("hidden");
-  }
-  $("chat-messages").innerHTML = "";
-  showView("view-chat");
 });
 
 function animateProgress() {
@@ -222,31 +249,67 @@ function animateProgress() {
       for (let i = 1; i <= 4; i++) {
         $(`pstep-${i}`).classList.toggle("active", i <= idx + 1);
       }
-    }, idx * 220);
+    }, idx * 200);
   });
 }
 
 $("chat-form").addEventListener("submit", async (e) => {
   e.preventDefault();
+  if (state.sending) return;
   const text = $("chat-input").value.trim();
   if (!text) return;
+
+  state.sending = true;
+  const sendBtn = $("chat-form").querySelector(".btn-send");
+  if (sendBtn) sendBtn.disabled = true;
+
   $("chat-input").value = "";
   appendMessage("user", text);
+  const typingRow = appendTypingIndicator();
 
-  const res = await fetch(`/api/bots/${state.sessionId}/chat`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message: text, companion_mode: state.companionMode }),
-  });
-  const data = await res.json();
-  if (res.ok && data.turn) {
-    appendMessage("friend", data.turn.bot_reply, data.turn);
-    if (data.offer_companion_toggle && data.companion_note) {
-      $("companion-banner-text").textContent = data.companion_note;
-      $("companion-banner").classList.remove("hidden");
+  try {
+    const res = await fetch(`/api/bots/${state.sessionId}/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: text, companion_mode: state.companionMode }),
+    });
+    const data = await safeJson(res);
+    typingRow.remove();
+
+    if (res.ok && data.turn) {
+      appendMessage("friend", data.turn.bot_reply, data.turn);
+      if (data.offer_companion_toggle && data.companion_note) {
+        $("companion-banner-text").textContent = data.companion_note;
+        $("companion-banner").classList.remove("hidden");
+      }
+    } else if (res.status === 404) {
+      appendMessage("friend", "（免费服务器休眠重启过，刚才的对话已清空，刷新页面重新上传即可继续聊）");
+    } else {
+      const msg = typeof data.detail === "string" ? data.detail : `请求失败（HTTP ${res.status}）`;
+      appendMessage("friend", `（发送失败：${msg}）`);
     }
+  } catch (err) {
+    typingRow.remove();
+    appendMessage("friend", "（网络超时或服务器正在唤醒，等几秒再发一次试试）");
+  } finally {
+    state.sending = false;
+    if (sendBtn) sendBtn.disabled = false;
+    $("chat-input").focus();
   }
 });
+
+function appendTypingIndicator() {
+  const wrap = $("chat-messages");
+  const row = document.createElement("div");
+  row.className = "msg-row friend";
+  const bubble = document.createElement("div");
+  bubble.className = "msg-bubble typing";
+  bubble.textContent = "对方正在输入...";
+  row.appendChild(bubble);
+  wrap.appendChild(row);
+  wrap.scrollTop = wrap.scrollHeight;
+  return row;
+}
 
 $("btn-toggle-companion").addEventListener("click", () => {
   state.companionMode = !state.companionMode;
@@ -310,74 +373,92 @@ $("btn-submit-feedback").addEventListener("click", async () => {
   ).map((c) => c.value);
   const expected = $("fb-expected").value.trim() || null;
 
-  const res = await fetch(`/api/bots/${state.sessionId}/feedback`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      turn_id: state.activeFeedbackTurn.turn_id,
-      verdict: state.activeVerdict,
-      reasons,
-      expected_reply: expected,
-    }),
-  });
-  const data = await res.json();
-  if (res.ok) {
-    if (data.revised_turn) {
-      appendMessage("friend", `（改完后）${data.revised_turn.bot_reply}`, data.revised_turn);
-    }
-    if (data.comparisons && data.comparisons.length) {
-      const box = $("fb-comparisons");
-      box.innerHTML =
-        "<strong>相近记录对照：</strong>" +
-        data.comparisons
-          .map((c) => `<div style="margin-top:6px;">${escapeHtml(c.real_history)}</div>`)
-          .join("");
-      box.classList.remove("hidden");
+  try {
+    const res = await fetch(`/api/bots/${state.sessionId}/feedback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        turn_id: state.activeFeedbackTurn.turn_id,
+        verdict: state.activeVerdict,
+        reasons,
+        expected_reply: expected,
+      }),
+    });
+    const data = await safeJson(res);
+    if (res.ok) {
+      if (data.revised_turn) {
+        appendMessage("friend", `（改完后）${data.revised_turn.bot_reply}`, data.revised_turn);
+      }
+      if (data.comparisons && data.comparisons.length) {
+        const box = $("fb-comparisons");
+        box.innerHTML =
+          "<strong>相近记录对照：</strong>" +
+          data.comparisons
+            .map((c) => `<div style="margin-top:6px;">${escapeHtml(c.real_history)}</div>`)
+            .join("");
+        box.classList.remove("hidden");
+      } else {
+        $("modal-feedback").classList.add("hidden");
+      }
     } else {
-      $("modal-feedback").classList.add("hidden");
+      alert(typeof data.detail === "string" ? data.detail : "提交反馈失败，请重试。");
     }
+  } catch {
+    alert("网络异常，反馈未提交成功。");
   }
 });
 
 // 生成后修改任意气泡说话人
 $("btn-open-bubbles").addEventListener("click", async () => {
-  const res = await fetch(`/api/bots/${state.sessionId}/messages?limit=60`);
-  const data = await res.json();
-  const list = $("all-bubbles-list");
-  list.innerHTML = "";
-  (data.messages || []).forEach((m) => {
-    const row = document.createElement("div");
-    row.className = "bubble-edit-row";
-    const who = m.speaker === "user" ? "我" : state.friendName || "对方";
-    row.innerHTML = `<div><strong>[${escapeHtml(who)}]</strong> ${escapeHtml(m.text)}</div>
-      <div class="bubble-edit-actions">
-        <button class="btn-outline" data-sp="user">是我说的</button>
-        <button class="btn-outline" data-sp="friend">是对方说的</button>
-        <button class="btn-outline" data-act="delete">删掉这句</button>
-      </div>`;
-    row.querySelectorAll("button").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const payload = btn.dataset.act
-          ? { action: btn.dataset.act }
-          : { speaker: btn.dataset.sp };
-        await fetch(`/api/bots/${state.sessionId}/messages/${m.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
+  try {
+    const res = await fetch(`/api/bots/${state.sessionId}/messages?limit=60`);
+    const data = await safeJson(res);
+    if (!res.ok) {
+      alert("暂时无法读取聊天记录，可能服务器刚休眠重启，刷新重新上传即可。");
+      return;
+    }
+    const list = $("all-bubbles-list");
+    list.innerHTML = "";
+    (data.messages || []).forEach((m) => {
+      const row = document.createElement("div");
+      row.className = "bubble-edit-row";
+      const who = m.speaker === "user" ? "我" : state.friendName || "对方";
+      row.innerHTML = `<div><strong>[${escapeHtml(who)}]</strong> ${escapeHtml(m.text)}</div>
+        <div class="bubble-edit-actions">
+          <button class="btn-outline" data-sp="user">是我说的</button>
+          <button class="btn-outline" data-sp="friend">是对方说的</button>
+          <button class="btn-outline" data-act="delete">删掉这句</button>
+        </div>`;
+      row.querySelectorAll("button").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const payload = btn.dataset.act
+            ? { action: btn.dataset.act }
+            : { speaker: btn.dataset.sp };
+          await fetch(`/api/bots/${state.sessionId}/messages/${m.id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          row.style.background = "#e9f9f0";
         });
-        row.style.background = "#e9f9f0";
       });
+      list.appendChild(row);
     });
-    list.appendChild(row);
-  });
-  $("modal-bubbles").classList.remove("hidden");
+    $("modal-bubbles").classList.remove("hidden");
+  } catch {
+    alert("网络异常，请稍后再试。");
+  }
 });
 
 $("btn-close-bubbles").addEventListener("click", () => $("modal-bubbles").classList.add("hidden"));
 
 $("btn-delete-bot").addEventListener("click", async () => {
   if (!confirm("确定要删除已上传的聊天记录和这个对话吗？删除后无法恢复。")) return;
-  await fetch(`/api/bots/${state.sessionId}`, { method: "DELETE" });
+  try {
+    await fetch(`/api/bots/${state.sessionId}`, { method: "DELETE" });
+  } catch {
+    // Even if server already restarted, still reset local UI cleanly
+  }
   state.sessionId = null;
   showView("view-home");
 });

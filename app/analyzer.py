@@ -554,11 +554,14 @@ def build_scene_rules(
 def _extract_scene_rules_via_llm(
     by_scene: dict[str, list[ExchangePair]], stats: ConversationStats
 ) -> Optional[list[SceneRule]]:
-    api_key = os.getenv("OPENAI_API_KEY")
+    api_key = (os.getenv("OPENAI_API_KEY") or "").strip()
     if not api_key:
         return None
-    base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").strip().strip("[]").rstrip("/")
-    model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+    base_url = (os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1").strip().strip("[]").rstrip("/")
+    model = (os.getenv("OPENAI_MODEL") or "gpt-4o-mini").strip()
+    # Skip slow json_object call on free-tier routes so generate is instant and preserves daily chat quota
+    if model == "openrouter/free" or model.endswith(":free"):
+        return None
 
     compact_samples = {
         scene: [
